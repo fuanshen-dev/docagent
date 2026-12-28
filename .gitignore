@@ -1,0 +1,40 @@
+# ── 執行期資料 ──
+# 每份文件的工作資料夾（含使用者上傳的來源）
+jobs/
+# 帳號、權限、畫面上儲存的設定（可能含金鑰）、稽核紀錄
+data/
+# 對照測試的產出（題目 tests/bench/tasks/ 與腳本仍進版控）
+tests/bench/out/
+tests/bench/jobs/
+tests/bench/data/
+tests/bench/logs/
+
+# ── 密鑰 / 本機設定（.env.example 才進版控）──
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# ── Python 快取 / 虛擬環境 ──
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+ENV/
+.pytest_cache/
+
+# ── Docker 映像匯出檔 ──
+*.tar
+
+# ── 編輯器 / 系統 / 日誌 ──
+.vscode/
+.idea/
+.claude/
+*.log
+.DS_Store
+Thumbs.db
+tests/bench/data_ui/
+tests/bench/jobs_ui/
+deployment.full.yaml

@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DAi DeckAgent</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <span class="app-brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm7 1.5V9h5.5zM8 13v1.6h8V13zm0 3.4V18h5.5v-1.6z"/></svg></span><h1 class="brand-text">DAi DeckAgent</h1></span>
+  <span class="sub" id="ver"></span>
+  <span class="sub tagline">簡報・Word・Excel 文件代理</span>
+  <span class="grow"></span>
+  <button type="button" class="nav" id="listBtn" aria-expanded="false" aria-controls="jobList"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M4 6.5A1.5 1.5 0 0 1 5.5 5h4l2 2.5h7A1.5 1.5 0 0 1 20 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/></svg>我的文件</button>
+  <span class="menu" id="adminMenu" hidden>
+    <button type="button" class="nav" id="adminBtn" aria-haspopup="true"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5"/></svg>系統管理<svg class="chev" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="m7 10 5 5 5-5"/></svg></button>
+    <span class="menu-list" id="adminList" hidden>
+      <button type="button" id="miPerms">權限設定</button>
+      <button type="button" id="miSettings">系統設定</button>
+      <button type="button" id="miSamples">樣本管理</button>
+      <button type="button" id="miKeys">API 金鑰</button>
+      <button type="button" id="miDiag">自我檢測</button>
+      <button type="button" id="miLogs">紀錄查詢</button>
+    </span>
+  </span>
+  <button type="button" id="newBtn"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14"/></svg>新文件</button>
+  <span class="hsep" aria-hidden="true"></span>
+  <span class="sub" id="who"></span>
+  <button type="button" class="nav icon" id="logoutBtn" hidden title="登出" aria-label="登出"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14M10 8l-4 4 4 4M6 12h9"/></svg></button>
+</header>
+<aside id="jobList" hidden></aside>
+
+<main>
+  <p class="note warn" id="authNote" hidden>尚未登入，無法使用。請由入口系統重新開啟本頁（網址需帶 token）。<button type="button" class="link adminLogin" hidden>以管理金鑰登入</button></p>
+  <p class="note warn" id="pendingNote" hidden>你的帳號 <b id="pendingAcct"></b> 尚未啟用或已停用。請通知系統管理員到「系統管理 → 權限設定」啟用。</p>
+  <p class="note warn" id="cfgNote" hidden>尚未設定模型。系統管理員請到「系統管理 → 系統設定」填入 LiteLLM 位址、金鑰與模型名稱（或寫在 .env）。</p>
+  <!-- 規劃：全部用點選，下面即時組成一段看得懂的需求 -->
+  <section id="plan">
+    <div class="plan-main">
+      <div class="card">
+        <h2 class="step"><span class="n">1</span>要做什麼<span class="hint">可複選，選幾種就各做一份</span></h2>
+        <div class="chips" data-group="kind" data-type="radio"></div>
+        <div class="field" id="modeField" hidden><span class="h">模型</span><div class="chips" data-group="mode" data-type="radio"></div></div>
+      </div>
+      <div class="card">
+        <h2 class="step"><span class="n">2</span>來源<span class="hint">貼上文字、上傳檔案，或兩者都給</span></h2>
+        <textarea id="source" rows="3" placeholder="貼上會議紀錄、逐字稿、報告內容…"></textarea>
+        <div class="row">
+          <label class="file">＋ 上傳來源檔<input type="file" id="files" multiple accept=".txt,.md,.docx,.pdf,.pptx,.xlsx,.csv,.json,.png,.jpg,.jpeg,.m4a,.mp3,.wav,.aac,.ogg,.flac,.wma,.amr,.mp4,.mov,.webm,.mkv"></label>
+          <span class="hint" id="filesHint">可多選：Word、PDF、PowerPoint、Excel、文字、圖片、會議錄音（自動轉逐字稿）</span>
+        </div>
+      </div>
+      <div class="card">
+        <h2 class="step"><span class="n">3</span>規劃<span class="hint">用點的就好，右邊會即時組成需求</span></h2>
+        <div class="field"><span class="h">給誰看</span><div class="chips" data-group="audience" data-type="radio"></div></div>
+        <div class="field"><span class="h">篇幅</span><div class="chips" data-group="length" data-type="radio"></div></div>
+        <div class="field"><span class="h">要強調</span><div class="chips" data-group="focus" data-type="check"></div></div>
+        <div class="field"><span class="h">語言</span><div class="chips" data-group="lang" data-type="radio"></div></div>
+        <div class="field"><span class="h">做法</span><div class="chips" data-group="gate" data-type="radio"></div></div>
+        <div class="field" id="sampleField" hidden><span class="h">樣本</span><div class="samples" id="samples" role="listbox" aria-label="公司樣本"></div></div>
+        <div class="field"><span class="h">樣式</span><div class="style-row">
+          <label class="file">＋ 上傳樣式參考<input type="file" id="style" multiple accept=".pptx,.potx,.docx,.xlsx,.pdf,.png,.jpg,.jpeg"></label>
+          <span class="hint" id="styleHint" title="不選就由代理自行設計。同類型的 Office 檔最準（讀得到配色、字型、版面）；圖片只能比照外觀">不選就由代理自行設計；同類型的 Office 檔最準</span></div></div>
+        <div class="field"><label class="h" for="more">其他需求</label><textarea id="more" rows="1" placeholder="可留空。例如：第一頁放專案名稱與日期；不要出現客戶名稱"></textarea></div>
+      </div>
+    </div>
+    <aside class="plan-side card">
+      <h2 class="step"><span class="n">4</span>確認需求<span class="hint">可以直接改字</span></h2>
+      <textarea id="brief" rows="6"></textarea>
+      <p class="hint" id="dirty" hidden style="margin:8px 0 0">你直接改過這段文字，左邊再點選不會動到它。<button type="button" class="link" id="regen">照選項重新產生</button></p>
+      <p class="hint" id="multiHint" hidden style="margin:8px 0 0"></p>
+      <div class="row"><button type="button" class="primary big" id="startBtn">開始製作</button></div>
+      <p class="note info"><span id="modelNote">內容會送到公司 LiteLLM 閘道上設定的模型處理。</span>代理會在伺服器上寫程式並執行。</p>
+    </aside>
+  </section>
+
+  <!-- 製作中／完成 -->
+  <section id="work" hidden>
+    <div class="work-head">
+      <h2 id="jobTitle"></h2>
+      <span class="hint" id="jobKind"></span>
+      <span class="status" id="status"></span>
+      <span class="review-badge" id="reviewBadge" hidden></span>
+      <span class="review-badge bad" id="piiBadge" hidden title="程式檢查在成品裡找到個人資料（識別號碼，或姓名與薪資、考績等放在一起）。分享前請確認對象。"></span>
+      <span class="grow"></span>
+      <button type="button" id="briefBtn" hidden title="重看建立這份文件時送出的需求（在對話最上面那一則）">原始需求</button>
+      <button type="button" id="verBtn" hidden title="每一輪修改都會存一版：看每一版改了哪幾頁，或還原到之前的版本">版本</button>
+      <details class="extras" id="extras" hidden><summary class="btn" title="代理另外做的檔案（例：簡報之外的 Word 報告、Excel 數據表），以及錄音來源的逐字稿">其他檔案 <b id="extrasN"></b></summary><div class="extras-menu" id="extrasMenu"></div></details>
+      <a class="btn" id="pdfBtn" hidden>下載 PDF</a>
+      <a class="btn primary" id="dlBtn" hidden>下載</a>
+    </div>
+    <div class="cols solo">
+      <div class="chat">
+        <div class="chat-body">
+          <div id="log" class="chat-log" aria-live="polite"></div>
+          <div class="chat-toc" id="chatToc" hidden>
+            <div class="chat-toc-head"><b>對話目錄</b><span class="hint" id="tocN"></span><span class="grow"></span><button type="button" id="tocClose" aria-label="關閉">×</button></div>
+            <label class="chat-toc-find"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M21 21l-4.3-4.3M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14z"/></svg><input type="search" id="tocQ" placeholder="搜尋對話內容…" autocomplete="off" spellcheck="false" aria-label="搜尋對話內容"></label>
+            <div class="chat-toc-body" id="tocBody" role="listbox"></div>
+            <div class="chat-toc-foot">點一下跳到那則訊息・Esc 關閉</div>
+          </div>
+          <div class="chat-jump">
+            <button type="button" id="btnToc" title="對話目錄：你說過的話、每一輪的結果、代理問你的地方，點了直接跳過去" aria-label="對話目錄" aria-expanded="false"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.3" fill="currentColor"/><circle cx="4.5" cy="12" r="1.3" fill="currentColor"/><circle cx="4.5" cy="18" r="1.3" fill="currentColor"/></svg></button>
+            <button type="button" id="btnTop" title="到最上面（對話的開頭）" aria-label="到最上面"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M6 5h12M7 15l5-5 5 5"/></svg></button>
+            <button type="button" id="btnEnd" title="到最下面（最新的訊息）" aria-label="到最下面"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M6 19h12M7 9l5 5 5-5"/></svg></button>
+          </div>
+        </div>
+        <form id="sendForm" class="composer">
+          <div class="att-list" id="attList" hidden></div>
+          <textarea id="msg" class="composer-input" rows="1" aria-label="訊息" placeholder="用一句話要求修改，例如：第 3 頁改成表格；整份縮到 6 頁"></textarea>
+          <div class="composer-foot">
+            <label class="ctool" title="附加檔案或圖片（也可以直接貼上、或拖進來）"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m21 11-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg><span>附加</span>
+              <input type="file" id="msgFiles" multiple accept=".txt,.md,.docx,.pdf,.pptx,.xlsx,.csv,.json,.png,.jpg,.jpeg,.m4a,.mp3,.wav,.aac,.ogg,.flac,.wma,.amr,.mp4,.mov,.webm,.mkv"></label>
+            <span class="ctool-wrap" id="msgSampleWrap" hidden><button type="button" class="ctool" id="msgSampleBtn" title="改用公司樣本的版面（母片、配色、字型）"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 5h18v11H3zM8 20h8M12 16v4"/></svg><span>樣本</span></button>
+              <div class="sample-pop" id="msgSamples" hidden></div></span>
+            <span class="composer-hint">Enter 送出・Shift+Enter 換行・可貼上圖片或拖檔案進來</span>
+            <button type="submit" class="composer-send" id="sendBtn" title="送出（Enter）" aria-label="送出">
+              <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M3.4 20.4 21 12 3.4 3.6l-.01 6.53L15 12 3.39 13.87z"/></svg></button>
+          </div>
+        </form>
+      </div>
+      <div class="slides" id="slides" hidden>
+        <div class="slides-head"><span>成品預覽</span><span class="hint" id="pageN"></span></div>
+        <p class="hint" id="stale" hidden>縮圖不是最新版，代理重新渲染後會更新。</p>
+        <div id="thumbs"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="viewer" hidden><img alt=""><button type="button" id="viewerClose" aria-label="關閉">✕</button></div>
+<!-- 管理金鑰登入 -->
+<dialog id="loginDlg"><form id="loginForm">
+  <h3>以管理金鑰登入</h3>
+  <p class="hint">金鑰是 .env 的 DECK_ADMIN_TOKEN，用於第一次設定或救援。</p>
+  <input type="password" id="loginToken" autocomplete="current-password" required>
+  <p class="hint bad" id="loginErr"></p>
+  <div class="row"><span class="grow"></span><button type="button" data-close>取消</button><button type="submit" class="primary">登入</button></div>
+</form></dialog>
+
+<!-- 權限設定 -->
+<dialog id="aclDlg" class="wide">
+  <div class="dlg-head"><h3>權限設定</h3><span class="grow"></span><button type="button" data-close>關閉</button></div>
+  <div class="row">
+    <label class="sw"><input type="checkbox" id="aclNewDisabled"><span></span></label>
+    <span>新帳號預設停用 <span class="hint">（第一次登入的人要由系統管理員啟用後才能使用）</span></span>
+    <span class="grow"></span><input type="search" id="aclSearch" placeholder="搜尋帳號、名稱、部門">
+  </div>
+  <div class="scroll"><table class="grid">
+    <thead><tr><th>帳號</th><th>名稱</th><th>部門</th><th>最後登入</th><th>文件</th><th>系統管理</th><th>紀錄查詢</th><th>停用</th><th></th><th>最後異動</th></tr></thead>
+    <tbody id="aclBody"></tbody></table></div>
+  <p class="hint">系統管理：管理帳號、修改系統設定、查看所有人的文件。紀錄查詢：查看所有人的操作紀錄。開關一按即儲存。帳號沒有密碼，身分來自入口系統的 token。</p>
+</dialog>
+
+<!-- 系統設定 -->
+<dialog id="cfgDlg" class="wide">
+  <div class="dlg-head"><h3>系統設定</h3><span class="hint">儲存後立即生效，不必重啟。優先序：畫面設定 → .env → 預設。</span><span class="grow"></span><button type="button" data-close>關閉</button></div>
+  <div class="scroll" id="cfgBody"></div>
+  <div id="cfgTest"></div>
+  <div class="row"><span class="hint" id="cfgMsg"></span><span class="grow"></span>
+    <button type="button" id="cfgTestBtn">測試模型連線</button><button type="button" class="primary" id="cfgSave">儲存</button></div>
+</dialog>
+
+<!-- 樣本管理 -->
+<dialog id="sampleDlg" class="wide">
+  <div class="dlg-head"><h3>樣本管理</h3><span class="hint">上傳公司的範本，使用者建立文件時可以挑選；成品會照它的母片、配色、字型做。</span><span class="grow"></span><button type="button" data-close>關閉</button></div>
+  <form class="row" id="sampleForm">
+    <input type="text" id="sampleName" placeholder="樣本名稱（例如：公司標準簡報）" required maxlength="40" style="width:220px">
+    <input type="text" id="sampleNote" placeholder="說明（可留空，例如：對外提案用）" maxlength="120" style="width:260px">
+    <label class="file">＋ 選擇檔案<input type="file" id="sampleFile" accept=".pptx,.potx,.docx,.xlsx" required></label><span class="hint" id="sampleFileHint">.pptx、.potx、.docx、.xlsx</span>
+    <span class="grow"></span><button type="submit" class="primary" id="sampleAdd">上傳樣本</button>
+  </form>
+  <div class="scroll"><table class="grid"><thead><tr><th>縮圖</th><th>名稱與說明</th><th>類型</th><th>檔案</th><th>上傳</th><th>停用</th><th></th></tr></thead><tbody id="sampleBody"></tbody></table></div>
+  <p class="hint">停用或刪除後，使用者就挑不到；已經用它做的文件不受影響。上傳時會轉出第一頁當縮圖，要等幾秒。</p>
+</dialog>
+
+<!-- API 金鑰 -->
+<dialog id="keyDlg" class="wide">
+  <div class="dlg-head"><h3>API 金鑰</h3><span class="hint">給其他系統（後端、排程）呼叫用。金鑰只在建立時顯示一次。</span><span class="grow"></span><button type="button" data-close>關閉</button></div>
+  <form class="row" id="keyForm">
+    <input type="text" id="keyName" placeholder="名稱（哪個系統用，例如 erp-batch）" required maxlength="40" style="width:280px">
+    <label class="sw"><input type="checkbox" id="keyTrust" checked><span></span></label>
+    <span>代為認證使用者 <span class="hint">（信任該系統已驗證過使用者：x-litellm-end-user-id 記成 user: 與 End User；關閉則只記成 acct:）</span></span>
+    <span class="grow"></span><button type="submit" class="primary">建立金鑰</button>
+  </form>
+  <p class="note warn" id="keyNew" hidden>新金鑰（只顯示這一次，請立刻複製）：<code id="keyValue"></code> <button type="button" class="link" id="keyCopy">複製</button></p>
+  <div class="scroll"><table class="grid"><thead><tr><th>名稱</th><th>金鑰</th><th>代為認證</th><th>建立</th><th>最後使用</th><th>來源 IP</th><th>停用</th><th></th></tr></thead><tbody id="keyBody"></tbody></table></div>
+  <p class="hint">呼叫方式比照 LITELLM_TAGS.md：<code>Authorization: Bearer dk_…</code>、執行人放 <code>x-litellm-end-user-id</code>、標籤放 body 的 <code>tags</code> 或 <code>x-litellm-tags</code>（flow:、run:、acct:、ip:、自訂）。這把金鑰只碰得到它自己建立的文件。</p>
+</dialog>
+
+<!-- 紀錄查詢 -->
+<dialog id="logDlg" class="wide">
+  <div class="dlg-head"><h3>紀錄查詢</h3><span class="grow"></span><button type="button" data-close>關閉</button></div>
+  <div class="row"><select id="logKind"><option value="">全部類別</option><option value="auth">登入</option><option value="op">操作</option><option value="admin">管理</option></select>
+    <input type="search" id="logAcct" placeholder="帳號"><input type="search" id="logQ" placeholder="搜尋內容"><span class="hint">最新 500 筆</span></div>
+  <div class="scroll"><table class="grid"><thead><tr><th>時間</th><th>類別</th><th>帳號</th><th>IP</th><th>動作</th><th>內容</th></tr></thead><tbody id="logBody"></tbody></table></div>
+</dialog>
+
+<!-- 自我檢測：最近的文件哪裡不順、系統累積了哪些經驗 -->
+<dialog id="verDlg">
+  <div class="dlg-head"><h3>版本</h3><span class="hint">每一輪修改存一版，保留最近 10 版</span><span class="grow"></span><button type="button" data-close>關閉</button></div>
+  <div class="scroll" id="verList"></div>
+</dialog>
+<dialog id="diagDlg" class="wide">
+  <div class="dlg-head"><h3>自我檢測</h3><span class="hint" id="diagNote"></span><span class="grow"></span><button type="button" id="diagReload">重新檢測</button><button type="button" data-close>關閉</button></div>
+  <div class="scroll diag">
+    <div class="diag-kpi" id="diagKpi"></div>
+    <h4>反覆出現的問題<span class="hint">從每份文件的製作紀錄認出來的，不花模型額度</span></h4>
+    <div id="diagSig"></div>
+    <h4>已採用的經驗<span class="hint">每一輪都會附在工作守則後面；最多 30 條</span></h4>
+    <div id="diagLessons"></div>
+    <div class="row"><input type="text" id="lessonNew" placeholder="自己加一條，例如：表格超過 6 列就拆成兩頁" maxlength="300"><button type="button" id="lessonAdd">加入</button>
+      <button type="button" id="diagPropose" title="把最近幾份文件的製作過程交給模型檢討，提出新的經驗。會用掉一次模型呼叫">請模型檢討並提議</button></div>
+    <div id="diagProposed"></div>
+    <h4>最近的文件<span class="hint">依建立時間，新的在前</span></h4>
+    <table class="grid"><thead><tr><th>文件</th><th>帳號</th><th>模型</th><th>回合</th><th>步驟</th><th>秒數</th><th>tokens</th><th>發現的問題</th></tr></thead><tbody id="diagJobs"></tbody></table>
+  </div>
+</dialog>
+
+<script src="app.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>

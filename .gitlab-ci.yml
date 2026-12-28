@@ -1,0 +1,200 @@
+# =====================================================================
+# GitLab CI/CD：文件代理 deckagent（部署到 MicroK8s）
+#
+# 流程：lint → build（含上傳 image 到 k8s）→ deploy（切 tag + 滾動更新 + 核對版號）
+#
+# 架構：
+#   - Build 主機 192.168.2.93：GitLab shell runner（tag: shell）+ docker
+#   - K8s 叢集 192.168.2.112：MicroK8s（containerd，無 registry）
+#   - image 以「docker save → ssh → microk8s ctr image import」送進叢集，
+#     維持 imagePullPolicy: Never（不需 registry）。
+#
+# ⚠ 關鍵：build 與「docker save 上傳」必須在同一個 job（同一台 docker
+#   daemon），否則兩個 job 可能被排到不同的 shell runner，導致上傳那台
+#   找不到 build 那台建好的 image（No such image）。故 build:image 一個
+#   job 內完成「build + save + import」；deploy 只做純 ssh 的 set image/
+#   rollout，與 build 是否同台無關。
+#
+# 映像版號：v1.012.0 這種有序號的版號，由 CI_PIPELINE_IID 自動進號（見 CI映像版號.md）。
+#   IMAGE_TAG / IMAGE 不寫在 variables:（變數區不能做算術），由 *set_version 算出。
+#
+# 前提（需先在主機備妥）：
+#   1) .93 的 gitlab-runner 使用者可免密 SSH 到 ysadm@192.168.2.112。
+#   2) .112 已設 /etc/sudoers.d/ysadm-microk8s（NOPASSWD），故可 sudo -n。
+#   3) tys-app/deckagent Deployment 已存在（kubectl apply -f deployment.yaml；
+#      strategy: Recreate, replicas: 1），Secret deckagent-secrets 已建立。
+# =====================================================================
+
+stages:
+  - lint
+  - build
+  - deploy
+
+variables:
+  PY_IMAGE: "python:3.11-slim"            # 對齊 Dockerfile 的 3.11
+  IMAGE_NAME: "deckagent"
+  TAG_PREFIX: "v"                         # 部署環境首碼（v = k8s）
+  VERSION_MAJOR: "1"                      # 起始主版（序號每滿 999 自動 +1）
+  VERSION_PATCH: "0"                      # 修訂，固定 0
+  VERSION_SEQ_OFFSET: "0"                 # 起始偏移：第一次推完看日誌的 CI_PIPELINE_IID，再改成那個值讓序號從 001 起
+  K8S_HOST: "ysadm@192.168.2.112"
+  K8S_NS: "tys-app"                       # K8s Namespace
+  K8S_DEPLOY: "deckagent"                 # Deployment 名稱
+  K8S_CONTAINER: "deckagent"              # container 名稱
+  APP_PORT: "5066"                        # 容器內的服務埠（部署後核對版號用）
+  SSH_OPTS: "-o StrictHostKeyChecking=accept-new -o BatchMode=yes"
+  # microk8s ctr 存取 root 的 containerd socket，群組成員仍需 root，
+  # 故統一以 NOPASSWD sudo 執行（.112 已設 /etc/sudoers.d/ysadm-microk8s）。
+  MK: "sudo -n microk8s"
+  PRUNE_KEEP: "5"                         # images:prune 保留的最新 image 數（供 rollback）
+
+# 算版號：每個 job 開頭都算出並 export IMAGE_TAG、IMAGE（同一條 pipeline 的所有 job 結果相同）
+.set_version: &set_version |
+  _seq=$(( CI_PIPELINE_IID - VERSION_SEQ_OFFSET ))
+  if [ "$_seq" -lt 1 ]; then echo "版號序號=$_seq(CI_PIPELINE_IID=$CI_PIPELINE_IID,VERSION_SEQ_OFFSET=$VERSION_SEQ_OFFSET);偏移值設太大"; exit 1; fi
+  _major=$(( VERSION_MAJOR + (_seq - 1) / 999 ))
+  _num=$(( (_seq - 1) % 999 + 1 ))
+  export IMAGE_TAG="$(printf '%s%s.%03d.%s' "$TAG_PREFIX" "$_major" "$_num" "$VERSION_PATCH")"
+  export IMAGE="$IMAGE_NAME:$IMAGE_TAG"
+  echo "映像版號 $IMAGE_TAG(CI_PIPELINE_IID=$CI_PIPELINE_IID,偏移 $VERSION_SEQ_OFFSET,commit $CI_COMMIT_SHORT_SHA)"
+
+# 全部釘到 shell runner（直接用主機 docker / ssh）
+default:
+  tags:
+    - shell
+  before_script:
+    - *set_version
+
+# ---------------------------------------------------------------------
+# 1) 程式碼檢查：所有 .py 做語法編譯（python:3.11 容器內，原始碼唯讀掛載）
+#    .pyc 導到容器 /tmp，避免在主機 build 目錄留下 root 檔案。
+# ---------------------------------------------------------------------
+lint:py-compile:
+  stage: lint
+  script:
+    - docker version
+    - >
+      docker run --rm
+      -e PYTHONPYCACHEPREFIX=/tmp/pyc
+      -v "$CI_PROJECT_DIR":/src:ro -w /src $PY_IMAGE
+      sh -c "python -m compileall -q -x '/(jobs|\.git)/' *.py tools"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH
+
+# ---------------------------------------------------------------------
+# 2a) Build 驗證（MR / 非 main）：只確認 Dockerfile / requirements 可建置，
+#     不上傳、不部署。建完即清掉暫存 image。
+# ---------------------------------------------------------------------
+build:verify:
+  stage: build
+  script:
+    - docker build -t "$IMAGE" .
+  after_script:
+    - *set_version                        # after_script 是另一個 shell，拿不到 before_script 的 export
+    - docker image rm "$IMAGE" || true
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH != "main"
+
+# ---------------------------------------------------------------------
+# 2b) Build + 上傳（main）：在同一個 job 內 build 並把 image 送進 MicroK8s
+#     的 containerd（docker save → ssh → microk8s ctr image import）。
+#     ⚠ build 與 save 同 job/同台 docker，避免跨 runner 找不到 image。
+#     版號與 commit 一起烤進映像，服務的 /api/meta 會回報。
+#     上傳後刪掉本機 docker image（image 已存在 k8s containerd）。
+# ---------------------------------------------------------------------
+build:image:
+  stage: build
+  script:
+    - >
+      docker build
+      --build-arg IMAGE_TAG="$IMAGE_TAG"
+      --build-arg GIT_SHA="$CI_COMMIT_SHORT_SHA"
+      --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      -t "$IMAGE" .
+    - docker save "$IMAGE" | ssh $SSH_OPTS "$K8S_HOST" "$MK ctr image import -"
+  after_script:
+    - *set_version
+    - docker image rm "$IMAGE" || true
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+
+# ---------------------------------------------------------------------
+# 3) Deploy（main，手動）：純 ssh 切換 image tag 並等待滾動更新。
+#    image 已於 build:image 匯入 containerd，故此 job 不需本機 docker，
+#    跑在哪台 shell runner 都可。
+#    ① set image 換 tag → strategy: Recreate 自動重建 pod
+#    ② 等 rollout 完成，失敗則 job 失敗
+#    ③ 進容器問 /api/meta，核對正式站真的跑到這一版（不依賴 NodePort 是幾號）
+# ---------------------------------------------------------------------
+deploy:microk8s:
+  stage: deploy
+  script:
+    - >
+      ssh $SSH_OPTS "$K8S_HOST"
+      "$MK kubectl -n $K8S_NS set image deployment/$K8S_DEPLOY $K8S_CONTAINER=$IMAGE"
+    # rollout 沒成功時，把 Pod 狀態、事件、容器日誌印出來再失敗——不必另外登入節點查原因
+    - |
+      if ! ssh $SSH_OPTS "$K8S_HOST" "$MK kubectl -n $K8S_NS rollout status deployment/$K8S_DEPLOY --timeout=180s"; then
+        echo "===== rollout 失敗:Pod 狀態 ====="
+        ssh $SSH_OPTS "$K8S_HOST" "$MK kubectl -n $K8S_NS get pods -l app=$K8S_DEPLOY -o wide" || true
+        echo "===== Pod 事件(看最後幾行的 Warning) ====="
+        ssh $SSH_OPTS "$K8S_HOST" "$MK kubectl -n $K8S_NS describe pods -l app=$K8S_DEPLOY | tail -n 30" || true
+        echo "===== 容器日誌 ====="
+        ssh $SSH_OPTS "$K8S_HOST" "$MK kubectl -n $K8S_NS logs -l app=$K8S_DEPLOY --tail=40 --all-containers" || true
+        echo "===== Secret 是否存在(Deployment 需要 deckagent-secrets) ====="
+        ssh $SSH_OPTS "$K8S_HOST" "$MK kubectl -n $K8S_NS get secret deckagent-secrets -o name" || true
+        exit 1
+      fi
+    - |
+      got=""
+      for i in 1 2 3 4 5 6; do
+        got="$(ssh $SSH_OPTS "$K8S_HOST" "$MK kubectl -n $K8S_NS exec deploy/$K8S_DEPLOY -c $K8S_CONTAINER -- python -c \"import json,urllib.request as u;print(json.load(u.urlopen('http://127.0.0.1:$APP_PORT/api/meta',timeout=10))['build']['tag'])\"" 2>/dev/null || true)"
+        [ "$got" = "$IMAGE_TAG" ] && break
+        sleep 5
+      done
+      [ "$got" = "$IMAGE_TAG" ] || { echo "部署未生效:服務回報 '$got',預期 '$IMAGE_TAG'"; exit 1; }
+      echo "部署完成，服務回報版號 $got"
+  rules:
+    # 只在 main 分支提供，且需在 pipeline 頁面手動按鈕才會部署
+    - if: $CI_COMMIT_BRANCH == "main"
+      when: manual
+  environment:
+    name: production
+
+# ---------------------------------------------------------------------
+# 維運（main）：列出 .112 containerd 上的 deckagent image，
+#   並標出目前 Deployment 使用中的 tag。純查詢、不更動任何東西。
+#   邏輯在 ci/k8s-images.sh，透過 ssh stdin（bash -s）執行。
+# ---------------------------------------------------------------------
+images:list:
+  stage: deploy
+  needs: ["deploy:microk8s"]              # deploy 成功後自動接續
+  script:
+    - >
+      ssh $SSH_OPTS "$K8S_HOST"
+      "MODE=list MK='$MK' IMAGE_NAME='$IMAGE_NAME' K8S_NS='$K8S_NS' K8S_DEPLOY='$K8S_DEPLOY' bash -s"
+      < ci/k8s-images.sh
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+      when: on_success        # needs 前置成功後自動接續(deploy 手動觸發後即自動跑)
+  allow_failure: true
+
+# ---------------------------------------------------------------------
+# 維運（main）：保留最新 PRUNE_KEEP 個 + 目前部署中的 image（供 rollback），
+#   刪除其餘 deckagent image。「最新」依 ReplicaSet revision 認定（不依賴 tag
+#   的寫法），絕不刪到部署中或最近幾次部署過的 image。邏輯在 ci/k8s-images.sh。
+# ---------------------------------------------------------------------
+images:prune:
+  stage: deploy
+  needs: ["images:list"]                  # list 之後自動接續（最後一步）
+  script:
+    - >
+      ssh $SSH_OPTS "$K8S_HOST"
+      "MODE=prune KEEP='$PRUNE_KEEP' MK='$MK' IMAGE_NAME='$IMAGE_NAME' K8S_NS='$K8S_NS' K8S_DEPLOY='$K8S_DEPLOY' bash -s"
+      < ci/k8s-images.sh
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+      when: on_success        # needs 前置成功後自動接續(deploy 手動觸發後即自動跑)
+  allow_failure: true

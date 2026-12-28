@@ -1,0 +1,47 @@
+# ── 版控 / CI / 部署設定（執行階段不需要）──
+.git/
+.gitignore
+.gitattributes
+.gitlab-ci.yml
+.dockerignore
+Dockerfile
+docker-compose.yml
+deployment.yaml
+deployment.full.yaml
+ci/
+
+# ── 執行期資料（正式環境掛 volume，不烤進映像）──
+jobs/
+data/
+
+# ── 測試（不進映像）──
+tests/
+
+# ── Python 快取 / 虛擬環境 ──
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+ENV/
+.pytest_cache/
+
+# ── 密鑰（映像不該包含；設定由 K8s Secret / 環境變數給）──
+.env
+.env.*
+*.key
+*.pem
+
+# ── Docker 映像匯出檔（避免送進 build context）──
+*.tar
+
+# ── 文件（根目錄的說明文件不進映像；guides/ 是代理執行時要讀的守則，會進映像）──
+*.md
+
+# ── 編輯器 / 系統 / 日誌 ──
+.vscode/
+.idea/
+.claude/
+*.log
+.DS_Store
+Thumbs.db

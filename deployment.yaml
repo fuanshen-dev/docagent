@@ -1,0 +1,115 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: deckagent-config
+  namespace: tys-app
+data:
+  LITELLM_API_BASE: http://192.168.2.196:30002/v1
+  LITELLM_MODEL: TYS-Markdown
+  LITELLM_MODEL_CLOUD: Gemini-3-flash-preview
+  DEFAULT_RUN_MODE: cloud
+  RUN_MODE_SWITCH: '1'
+  LITELLM_APP_TAG: deckagent
+  THINKING_OFF_STAGES: none
+  DECK_MAX_TOKENS: '16384'
+  DECK_NO_VISION_MODELS: ''
+  DECK_MAX_UPLOAD_MB: '50'
+  THIRD_PARTY_SSL_VERIFY: 'false'
+  THIRD_PARTY_ME_URL_MAP: ''
+  DECK_AUTH_REQUIRED: 'on'
+  DECK_ADMINS: ''
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deckagent
+  namespace: tys-app
+  labels:
+    app: deckagent
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: deckagent
+  template:
+    metadata:
+      labels:
+        app: deckagent
+    spec:
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+      - name: deckagent
+        image: deckagent:v1.001.0
+        imagePullPolicy: Never
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          capabilities:
+            drop:
+            - ALL
+        ports:
+        - containerPort: 5066
+          protocol: TCP
+        envFrom:
+        - configMapRef:
+            name: deckagent-config
+        - secretRef:
+            name: deckagent-secrets
+        env:
+        - name: TZ
+          value: Asia/Taipei
+        volumeMounts:
+        - name: jobs
+          mountPath: /data/jobs
+        - name: state
+          mountPath: /data/state
+        resources:
+          requests:
+            memory: 512Mi
+            cpu: 200m
+          limits:
+            memory: 4Gi
+            cpu: 2000m
+        livenessProbe:
+          httpGet:
+            path: /api/meta
+            port: 5066
+          initialDelaySeconds: 15
+          periodSeconds: 30
+          timeoutSeconds: 5
+        readinessProbe:
+          httpGet:
+            path: /api/meta
+            port: 5066
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 3
+      volumes:
+      - name: jobs
+        hostPath:
+          path: /mnt/agent/deckagent/jobs
+          type: DirectoryOrCreate
+      - name: state
+        hostPath:
+          path: /mnt/agent/deckagent/state
+          type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: deckagent-service
+  namespace: tys-app
+spec:
+  type: NodePort
+  externalTrafficPolicy: Local
+  selector:
+    app: deckagent
+  ports:
+  - port: 5066
+    targetPort: 5066
+    protocol: TCP

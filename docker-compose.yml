@@ -1,0 +1,59 @@
+# 文件代理（deckagent）單機部署。
+#
+#   cp .env.example .env        # 填 LITELLM_API_BASE、LITELLM_API_KEY、SECRET_KEY（其餘可之後在畫面上改）
+#   docker compose up -d --build
+#   開 http://<這台主機>:5066
+#
+# 設定全部來自 .env（不會進映像）。資料放在兩個具名 volume：
+#   deck-jobs   每份文件的工作資料夾（來源、產生程式、成品、渲染圖）
+#   deck-state  帳號與權限、畫面上儲存的設定、API 金鑰（雜湊）、稽核紀錄
+# 備份這兩個 volume 就是備份全部。`docker compose down` 不會刪它們；加 -v 才會。
+services:
+  deckagent:
+    build:
+      context: .
+      args:
+        IMAGE_TAG: ${IMAGE_TAG:-dev}
+        GIT_SHA: ${GIT_SHA:-}
+        BUILD_TIME: ${BUILD_TIME:-}
+    image: deckagent:${IMAGE_TAG:-dev}
+    container_name: deckagent
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # 容器內固定的值：蓋過 .env 裡給本機開發用的設定
+      HOST: 0.0.0.0
+      PORT: "5066"
+      DECK_JOBS_DIR: /data/jobs
+      DECK_DATA_DIR: /data/state
+      TZ: Asia/Taipei
+    ports:
+      # 對外的埠可用 DECK_PORT 改；只給本機用就寫成 "127.0.0.1:5066:5066"
+      - "${DECK_PORT:-5066}:5066"
+    volumes:
+      - deck-jobs:/data/jobs
+      - deck-state:/data/state
+    # 代理會在容器裡執行它自己寫的程式：不給多餘的權限，並限制資源
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 4g          # LibreOffice 轉檔與 matplotlib 都在這個容器裡跑
+    cpus: 2
+    pids_limit: 512
+    init: true             # 回收 LibreOffice 留下的子行程
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5066/api/meta"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+volumes:
+  deck-jobs:
+  deck-state:
